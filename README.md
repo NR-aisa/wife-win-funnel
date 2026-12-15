@@ -10,6 +10,7 @@ Dark-humor quiz funnel preview: “তুমি কোন ধরনের scamme
 ## Files
 - `index.html` — exported preview website (self-contained)
 - `docs/research.md` — full research: competitor scan, Algonova pattern study, question flow, gradual-reveal analysis, popup system, build readiness
+- `docs/question-flow-spec.md` — build-ready interactive question-flow spec (screens, branching, echo, scoring, edge cases) for the WordPress build
 
 ## Funnel
 Scammer-type question → type result → wife/pressure questions → AI/programming questions → agenda twist → seat screen (100% reveal + refund) → preview payment → thank-you.
