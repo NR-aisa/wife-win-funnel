@@ -11,8 +11,10 @@ import {
   PopupKind,
   RoastPopupModal,
 } from "./RoastPopup";
+import { ScammerCard } from "./ScammerCard";
 import {
   bn,
+  getMicroRoast,
   negativeList,
   normalizePhone,
   optText,
@@ -20,9 +22,9 @@ import {
   QNUM,
   QUESTIONS,
   trackInfo,
-  TYPES,
   validBdPhone,
 } from "@/lib/funnel-data";
+import { getTopic, TOPIC_CATEGORIES, TOPICS } from "@/lib/topics-data";
 import type {
   Lead,
   PaymentMethod,
@@ -30,6 +32,8 @@ import type {
   ScreenId,
   SeatStatus,
   SiteConfig,
+  TopicCategory,
+  TopicId,
 } from "@/lib/types";
 
 interface FunnelClientProps {
@@ -49,6 +53,8 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
   const [screen, setScreen] = useState<ScreenId>("landing");
   const [historyStack, setHistoryStack] = useState<ScreenId[]>([]);
 
+  const [categoryFilter, setCategoryFilter] = useState<TopicCategory>("all");
+  const [topicId, setTopicId] = useState<TopicId>("wife");
   const [scammerType, setScammerType] = useState<number | null>(null);
   const [answers, setAnswers] = useState<QuizAnswers>({});
   const [income, setIncome] = useState<number>(60000);
@@ -67,8 +73,8 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
   const [payErr, setPayErr] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [microRoast, setMicroRoast] = useState<string | null>(null);
 
-  // Popup state
   const [activePopup, setActivePopup] = useState<PopupCopy | null>(null);
   const popupShownRef = useRef<string[]>([]);
   const popupLastAtRef = useRef<number>(0);
@@ -81,6 +87,8 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
   const hiddenAtRef = useRef<number>(0);
   const backArmedRef = useRef<boolean>(false);
 
+  const topic = getTopic(topicId);
+
   const showToast = useCallback((msg: string, ms = 2800) => {
     setToastMsg(msg);
     setTimeout(() => {
@@ -88,18 +96,30 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     }, ms);
   }, []);
 
+  const showMicroRoast = useCallback((msg: string) => {
+    setMicroRoast(msg);
+    setTimeout(() => {
+      setMicroRoast((cur) => (cur === msg ? null : cur));
+    }, 2800);
+  }, []);
+
   const logEvent = useCallback(
     (event: string, scr?: string, meta?: Record<string, string | number | boolean>) => {
       fetch("/api/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event, leadId, screen: scr || screen, meta }),
+        body: JSON.stringify({
+          event,
+          leadId,
+          screen: scr || screen,
+          meta: { topicId, ...meta },
+        }),
       }).catch(() => {});
     },
-    [leadId, screen]
+    [leadId, screen, topicId]
   );
 
-  // Restore resumable lead from ?lead_uuid= or localStorage
+  // Restore resumable lead
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlLead = params.get("lead_uuid");
@@ -114,6 +134,7 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           const l = data.lead as Lead;
           setLeadId(l.id);
           window.localStorage.setItem(STORAGE_KEY, l.id);
+          if (l.topicId) setTopicId(l.topicId);
           setScammerType(l.scammerType);
           setAnswers(l.answers || {});
           setIncome(l.income || 60000);
@@ -134,9 +155,9 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync lead to backend
   const syncLead = useCallback(
     async (patch: {
+      topicId?: TopicId;
       scammerType?: number | null;
       answers?: QuizAnswers;
       income?: number;
@@ -151,6 +172,7 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             id: leadId ?? undefined,
+            topicId,
             ...patch,
           }),
         });
@@ -174,10 +196,9 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
         return { error: "নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করো।" };
       }
     },
-    [leadId]
+    [leadId, topicId]
   );
 
-  // Hold timer countdown
   useEffect(() => {
     const update = () => {
       if (!holdEnd) return;
@@ -195,7 +216,13 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
 
   const popupStage = useCallback((): PopupKind => {
     if (screen === "seat" || screen === "payment") return "price";
-    if (screen === "landing" || screen === "result" || screen === "q0" || screen === "q1") {
+    if (
+      screen === "landing" ||
+      screen === "topic-types" ||
+      screen === "result" ||
+      screen === "q0" ||
+      screen === "q1"
+    ) {
       return "early";
     }
     return "mid";
@@ -209,20 +236,24 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
       skipCooldown = false
     ): boolean => {
       if (isDone || activePopup) return false;
-      if (popupShownRef.current.length >= POPUP_CAP) return false;
-      const copy = buildPopupCopy(kind, popupShownRef.current, answers, seatStatus);
+      if (kind !== "report-scam") {
+        if (popupShownRef.current.length >= POPUP_CAP) return false;
+        if (!skipCooldown && Date.now() - popupLastAtRef.current < POPUP_COOLDOWN) return false;
+      }
+      const copy = buildPopupCopy(kind, popupShownRef.current, answers, seatStatus, topicId);
       if (!copy) return false;
-      if (popupShownRef.current.includes(copy.id)) return false;
-      if (!skipCooldown && Date.now() - popupLastAtRef.current < POPUP_COOLDOWN) return false;
+      if (kind !== "report-scam" && popupShownRef.current.includes(copy.id)) return false;
 
-      popupShownRef.current = [...popupShownRef.current, copy.id];
-      popupLastAtRef.current = Date.now();
+      if (kind !== "report-scam") {
+        popupShownRef.current = [...popupShownRef.current, copy.id];
+        popupLastAtRef.current = Date.now();
+      }
       popupCallbacksRef.current = { onContinue, onLeave };
       setActivePopup(copy);
       logEvent("popup_shown", screen, { popupId: copy.id, kind });
       return true;
     },
-    [activePopup, answers, isDone, logEvent, screen, seatStatus]
+    [activePopup, answers, isDone, logEvent, screen, seatStatus, topicId]
   );
 
   const leaveToHome = useCallback(() => {
@@ -334,19 +365,35 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     window.scrollTo({ top: 0 });
   };
 
-  const handlePickType = async (idx: number) => {
-    setScammerType(idx);
+  const handlePickTopic = async (selectedTopicId: TopicId) => {
+    setTopicId(selectedTopicId);
+    setScammerType(null);
+    setAnswers({});
     setHoldEnd(Date.now() + 10 * 60 * 1000);
-    setHistoryStack([]);
-    setScreen("result");
+    setHistoryStack(["landing"]);
+    setScreen("topic-types");
     armBack();
     resetIdle();
     window.scrollTo({ top: 0 });
-    logEvent("type_picked", "result", { type: idx });
-    await syncLead({ scammerType: idx, currentScreen: "result" });
+    logEvent("topic_picked", "topic-types", { topicId: selectedTopicId });
+    await syncLead({ topicId: selectedTopicId, currentScreen: "topic-types", answers: {} });
   };
 
-  const maybeNegativePopup = (qid: keyof QuizAnswers, nextAns: QuizAnswers, proceed: () => void): boolean => {
+  const handlePickType = async (idx: number) => {
+    setScammerType(idx);
+    setHistoryStack((prev) => [...prev, "topic-types"]);
+    setScreen("result");
+    resetIdle();
+    window.scrollTo({ top: 0 });
+    logEvent("type_picked", "result", { type: idx });
+    await syncLead({ topicId, scammerType: idx, currentScreen: "result" });
+  };
+
+  const maybeNegativePopup = (
+    qid: keyof QuizAnswers,
+    nextAns: QuizAnswers,
+    proceed: () => void
+  ): boolean => {
     const negs = negativeList(nextAns);
     if (!streakShownRef.current && negs.length >= 2) {
       if (triggerPopup("streak", proceed, leaveToHome, true)) {
@@ -395,13 +442,16 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
       return;
     }
 
+    const roast = getMicroRoast(q.id, optIdx);
+    if (roast) showMicroRoast(roast);
+
     const nextAns = { ...answers, [q.id]: optIdx };
     setAnswers(nextAns);
     const nextScreen = nextAfter(q.id, optIdx);
     setTimeout(() => {
       if (maybeNegativePopup(q.id, nextAns, () => go(nextScreen, { answers: nextAns }))) return;
       go(nextScreen, { answers: nextAns });
-    }, 220);
+    }, 240);
   };
 
   const handleSubmitContact = async () => {
@@ -474,14 +524,14 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
   const renderMeter = () => {
     const w = answers.winner;
     if (w === undefined) return null;
-    const opt = QUESTIONS[0].options[w];
+    const opt = topic.q0Options[w];
     if (!opt?.score) {
       return (
         <div className="meter">
           <div className="row">
-            <span className="w">বউ</span>
-            <span>ম্যাচ এখনো শুরু হয়নি</span>
-            <span className="y">তুমি</span>
+            <span className="w">{topic.meterLeftLabel}</span>
+            <span>{topic.meterTieText}</span>
+            <span className="y">{topic.meterRightLabel}</span>
           </div>
           <div className="bar">
             <i style={{ width: "50%" }} />
@@ -490,20 +540,20 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
         </div>
       );
     }
-    const [wife, you] = opt.score;
-    const pct = Math.round((wife / (wife + you)) * 100);
+    const [opp, you] = opt.score;
+    const pct = Math.round((opp / (opp + you)) * 100);
     const note =
-      wife > you
-        ? "পিছিয়ে আছো — কিন্তু ম্যাচ এখনো শেষ হয়নি।"
-        : wife === you
-          ? "সমানে সমান — পরের গোলটাই আসল।"
-          : "এগিয়ে আছো — এই ফর্মটা ইনকামেও ধরে রাখো।";
+      opp > you ? topic.meterLoseNote : opp === you ? topic.meterTieNote : topic.meterWinNote;
     return (
       <div className="meter">
         <div className="row">
-          <span className="w">বউ {bn(wife)}</span>
-          <span style={{ color: "var(--muted)", fontSize: 13 }}>বাসার স্কোর</span>
-          <span className="y">তুমি {bn(you)}</span>
+          <span className="w">
+            {topic.meterLeftLabel} {bn(opp)}
+          </span>
+          <span style={{ color: "var(--muted)", fontSize: 13 }}>{topic.meterTitle}</span>
+          <span className="y">
+            {topic.meterRightLabel} {bn(you)}
+          </span>
         </div>
         <div className="bar">
           <i style={{ width: `${pct}%` }} />
@@ -522,32 +572,76 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     </div>
   );
 
+  const renderReportScamLink = () => (
+    <button
+      type="button"
+      className="later-link"
+      style={{ color: "#ff8a80", fontSize: 13.5 }}
+      onClick={() =>
+        triggerPopup(
+          "report-scam",
+          () => {
+            if (screen === "seat") go("payment");
+          },
+          leaveToHome,
+          true
+        )
+      }
+    >
+      এটা কি আসলেই স্ক্যাম? এখানে রিপোর্ট করুন
+    </button>
+  );
+
   const renderScreenBody = () => {
+    if (screen === "topic-types") {
+      return (
+        <div className="view-anim">
+          <span className="badge-tag" style={{ marginTop: 18 }}>
+            {topic.title}
+          </span>
+          <h2 className="qtitle">{topic.typePrompt}</h2>
+          <p className="qsub">{topic.typeSub}</p>
+          <div className="type-grid" role="group" aria-label={topic.typePrompt}>
+            {topic.archetypes.map((t, i) => (
+              <button key={t.name} className="type-card" onClick={() => handlePickType(i)}>
+                <TileIcon name={t.icon} tile={t.tile} />
+                <span>
+                  <b>{t.name}</b>
+                  <small>{t.shortDesc}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
     if (screen === "result") {
-      const t = TYPES[scammerType ?? 0];
+      const archIdx = scammerType ?? 0;
+      const t = topic.archetypes[archIdx] ?? topic.archetypes[0];
       return (
         <div className="echo-card type-result view-anim">
           <TileIcon name={t.icon} tile={t.tile} />
-          <span className="badge-tag">তোমার রেজাল্ট</span>
+          <span className="badge-tag">তোমার রেজাল্ট • {topic.badge}</span>
           <div className="big">তুমি {t.name}।</div>
           <p>{t.result}</p>
           <p style={{ color: "var(--ink)" }}>
             {t.technique} <b>{config.chiefArchitectName}-এর লাইভ সেশনে শেখানো হবে।</b>
           </p>
+
+          <ScammerCard
+            topicId={topicId}
+            scammerType={archIdx}
+            userName={name}
+            licenseNum={leadId ? leadId.slice(0, 4).toUpperCase() : "4208"}
+          />
+
           <button className="btn btn-y flow-cta" onClick={() => go("q0")}>
             কৌশলটা জানতে চাই <Icon name="arrow" style={{ width: 19, height: 19 }} />
           </button>
           <p className="note" style={{ marginTop: 12 }}>
             আর কয়েকটা ছোট প্রশ্ন — কৌশলটা তোমার মতো করে সাজাতে। টাইপ করা লাগবে না, ট্যাপ করলেই পরেরটা।
           </p>
-          <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <span style={{ color: "var(--muted)", fontSize: 14.5 }}>
-              লাইভ সেশন <b style={{ color: "var(--yellow)" }}>৳{bn(activePrice)}</b> থেকে শুরু
-            </span>
-            <span className="refund-badge">
-              <Icon name="shield" /> সেশন ভালো না লাগলে টাকা ফেরত — লিখিত গ্যারান্টি
-            </span>
-          </div>
         </div>
       );
     }
@@ -555,15 +649,18 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     if (screen.startsWith("q")) {
       const qIdx = Number(screen.slice(1));
       const q = QUESTIONS[qIdx];
-      let title = q.title;
-      let sub = q.sub;
+
+      let title = qIdx === 0 ? topic.q0Title : q.title;
+      let sub = qIdx === 0 ? topic.q0Sub : q.sub;
+      const options = qIdx === 0 ? topic.q0Options : q.options;
+
       if (q.id === "coding" && answers.occupation === 4) {
         title = "তোমার বর্তমান স্ট্যাক কোনটা?";
         sub = "স্ক্যামটা আপগ্রেড করতে হলে আগে জানতে হবে এখন কোথায় আছো।";
       }
       if (q.id === "goal" && answers.occupation === 2) sub = "ছাত্র অবস্থায় কোনটা আগে চাও?";
       if (q.id === "interest" && isUnmarried) {
-        sub = "বউ-জেতার গেমটা ভবিষ্যতের জন্য শিখে রাখাও যায়। দুটোই থাকবে।";
+        sub = "মজার গেমের পাশাপাশি আসল ক্যারিয়ার রোডম্যাপও থাকবে।";
       }
       if (q.id === "hours" && answers.laptop === 3) {
         sub = "ল্যাপটপ না থাকলেও সময়ের হিসাবটা লাগবে — সৎ উত্তর দাও।";
@@ -577,12 +674,8 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           <h2 className="qtitle">{title}</h2>
           <p className="qsub">{sub}</p>
           {qIdx === 1 && renderMeter()}
-          <div
-            className="answers"
-            role={q.multi ? "group" : "radiogroup"}
-            aria-label={title}
-          >
-            {q.options.map((o, i) => {
+          <div className="answers" role={q.multi ? "group" : "radiogroup"} aria-label={title}>
+            {options.map((o, i) => {
               const isSel = q.multi
                 ? Array.isArray(sel) && sel.includes(i)
                 : sel === i;
@@ -626,21 +719,21 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
       const pText = pressures.join(" আর ");
       let scoreLine = "";
       if (isUnmarried) {
-        scoreLine = `বিয়ে এখনো হয়নি, কিন্তু ${pText}-এর চাপটা ঠিকই এসে গেছে`;
+        scoreLine = topic.echoUnmarried.replace("{p}", pText);
       } else {
-        const s = QUESTIONS[0].options[answers.winner ?? 0]?.score;
+        const s = topic.q0Options[answers.winner ?? 0]?.score;
         scoreLine =
           s && s[0] > s[1]
-            ? `বউয়ের কাছে ${bn(s[0])}–${bn(s[1])} পিছিয়ে, তার উপর ${pText}-এর চাপ`
-            : `বাসায় স্কোর যাই হোক, ${pText}-এর চাপটা আসল`;
+            ? topic.echoBehind(Number(bn(s[0])) || s[0], Number(bn(s[1])) || s[1], pText)
+            : topic.echoOther(pText);
       }
       return (
         <div className="echo-card view-anim">
           <span className="badge-tag">তোমার উত্তর থেকে</span>
           <div className="big">{scoreLine} — ঠিক ধরেছি?</div>
           <p>
-            একটা কথা আগেই বলে রাখি: এই চাপটাই লাইভ সেশনের আসল বিষয়। বউ-জেতার গেম দিয়ে শুরু, কিন্তু
-            গল্পটা ওখানেই শেষ না — আরেকটু এগোলেই বুঝবে।
+            একটা কথা আগেই বলে রাখি: এই চাপটাই লাইভ সেশনের আসল বিষয়। {topic.title}-এর গেম দিয়ে
+            শুরু, কিন্তু গল্পটা ওখানেই শেষ না — আরেকটু এগোলেই বুঝবে।
           </p>
           {renderMeter()}
           <div className="btn-row">
@@ -670,10 +763,9 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
     }
 
     if (screen === "slider") {
-      const who = isUnmarried ? "বাসায় তর্কে" : "বউয়ের সাথে তর্কে";
       return (
         <div className="view-anim">
-          <h2 className="qtitle">মাসে কত ইনকাম হলে {who} স্কোর বদলাবে?</h2>
+          <h2 className="qtitle">মাসে কত ইনকাম হলে পুরো খেলাটার স্কোর বদলাবে?</h2>
           <p className="qsub">
             এটা তোমার লক্ষ্য — কোনো প্রতিশ্রুতি না। সেশনে রোডম্যাপটা এই লক্ষ্য ধরেই সাজানো হবে।
           </p>
@@ -719,14 +811,14 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
         "প্রতিদিন AI ব্যবহার করো — তাহলে জানো, খেলাটা বদলে গেছে।",
         "মাঝে মাঝে AI ব্যবহার করো — পুরো শক্তিটা এখনো দেখোনি।",
         "AI এখনো শুরু করোনি — সেশনে দেখবে কোথা থেকে শুরু করতে হয়।",
-        "AI কে ভয় পাও? AI তো তোমার বউ না, ওকে জেতা যায়। সেশনে সরাসরি এই ভয়টারই জবাব থাকবে।",
+        "AI কে ভয় পাও? AI তো পাসের বাসার আন্টি না, ওকে জেতা যায়। সেশনে সরাসরি এই ভয়টারই জবাব থাকবে।",
       ];
       return (
         <div className="view-anim">
           <span className="badge-tag" style={{ marginTop: 18 }}>
             একটা কথা বলা হয়নি…
           </span>
-          <h2 className="qtitle">বউয়ের সাথে জেতা তো আছেই, সাথে আসল খেলাটাও দেখানো হবে।</h2>
+          <h2 className="qtitle">{topic.agendaHeadline}</h2>
           <p className="qsub">{aiLines[answers.ai ?? 0]} লাইভ সেশনে যা যা থাকছে:</p>
           <div className="agenda">
             <div className="ag-item">
@@ -734,11 +826,8 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
                 PART 1<small>মজার অংশ</small>
               </div>
               <div>
-                <h3>বউ-জেতার গেম</h3>
-                <p>
-                  তোমার স্ক্যামার টাইপ অনুযায়ী তর্কে জেতার কৌশল — ডার্ক হিউমর দিয়ে শুরু, কাউকে ছোট
-                  করে না।
-                </p>
+                <h3>{topic.part1Title}</h3>
+                <p>{topic.part1Desc}</p>
               </div>
             </div>
             <div className="ag-item">
@@ -850,8 +939,9 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           </span>
           <h2 className="qtitle">হ্যাঁ, তুমি স্ক্যাম হয়েছো, {first}। কিন্তু ভালো স্ক্যামটা।</h2>
           <p className="qsub">
-            শুরুতে বলেছিলাম বউয়ের সাথে জেতার কৌশল শেখাবো — সেটা থাকছেই। সাথে আসল খেলাটা: AI যুগে
-            প্রোগ্রামিং শিখে ইনকামে জেতা। পেমেন্টের আগে পুরো ছবিটা দেখে নাও, তারপর সিদ্ধান্ত তোমার।
+            শুরুতে বলেছিলাম “{topic.title}” নিয়ে খেলা হবে — সেটা Part 1-এ থাকছেই। সাথে Part 2-এ আসল
+            খেলা: AI যুগে প্রোগ্রামিং শিখে ইনকামে জেতা। পেমেন্টের আগে পুরো ছবিটা দেখে নাও, তারপর
+            সিদ্ধান্ত তোমার।
           </p>
           <span className="track-badge">{t.en}</span>
           <h3 style={{ fontSize: 22, margin: "12px 0 4px" }}>তোমার ট্র্যাক: {t.name}</h3>
@@ -865,7 +955,7 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
                 <b style={{ color: "var(--ink)" }}>{config.chiefArchitectName}-এর লাইভ সেশন</b> —{" "}
                 {config.sessionDate}, {config.sessionTime} ({config.recordingPolicy})
               </li>
-              <li>Part 1: তোমার স্ক্যামার টাইপ অনুযায়ী বউ-জেতার গেম</li>
+              <li>Part 1: {topic.part1Title} (তোমার টাইপ অনুযায়ী)</li>
               <li>Part 2: AI যুগে ডেভেলপারদের রোডম্যাপ, সরাসরি প্রশ্নের সুযোগসহ</li>
               {t.bullets.map((b) => (
                 <li key={b}>{b}</li>
@@ -940,6 +1030,7 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           <button className="later-link" onClick={() => attemptExit(leaveToHome)}>
             এখন না, পরে করবো
           </button>
+          {renderReportScamLink()}
         </div>
       );
     }
@@ -959,6 +1050,10 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
             <div className="row">
               <span>{config.sessionTitle}</span>
               <b>৳{bn(activePrice)}</b>
+            </div>
+            <div className="row">
+              <span>টপিক</span>
+              <b>{topic.title}</b>
             </div>
             <div className="row">
               <span>ধাপ</span>
@@ -1060,13 +1155,12 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
             disabled={submitting}
             onClick={handleSubmitPayment}
           >
-            {submitting
-              ? "যাচাই হচ্ছে…"
-              : `পেমেন্ট সাবমিট করো — ৳${bn(activePrice)}`}
+            {submitting ? "যাচাই হচ্ছে…" : `পেমেন্ট সাবমিট করো — ৳${bn(activePrice)}`}
           </button>
           <button className="later-link" onClick={() => attemptExit(leaveToHome)}>
             এখন না, পরে করবো
           </button>
+          {renderReportScamLink()}
 
           <div className="trust">
             <span>
@@ -1081,9 +1175,11 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
 
     // thanks screen
     const t = trackInfo(answers.coding);
+    const archIdx = scammerType ?? 0;
+    const arch = topic.archetypes[archIdx] ?? topic.archetypes[0];
     const first = name ? name.split(" ")[0] : "বন্ধু";
     const shareText = encodeURIComponent(
-      `তুমি কোন ধরনের scammer? আমি ${TYPES[scammerType ?? 0].name}। ৳${bn(activePrice)}-এর লাইভ সেশনে বউয়ের সাথে জেতার কৌশল শেখানো হবে — ভালো না লাগলে টাকা ফেরত। তোমার টাইপটা দেখে নাও!`
+      `তুমি কোন ধরনের scammer? আমি “${topic.title}” ট্র্যাকে ${arch.name} (${arch.licenseTag})। ৳${bn(activePrice)}-এর লাইভ সেশনে গেম + AI রোডম্যাপ থাকছে — ভালো না লাগলে টাকা ফেরত!`
     );
     const shareUrl =
       typeof window !== "undefined" ? encodeURIComponent(window.location.origin) : "";
@@ -1098,9 +1194,16 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           <p className="qsub" style={{ maxWidth: "48ch", marginLeft: "auto", marginRight: "auto" }}>
             তুমি <b>{t.name}</b> ট্র্যাকে, ৳{bn(activePrice)} ধাপে সিট বুক করেছো (TrxID:{" "}
             <b>{trxInput}</b>)। টিম যাচাই করে <b style={{ color: "var(--ink)" }}>{phone}</b>{" "}
-            নম্বরে WhatsApp কনফার্মেশন পাঠাবে। সেশন ভালো না লাগলে ৭ দিনের মধ্যে টাকা ফেরত।
+            নম্বরে WhatsApp কনফার্মেশন পাঠাবে।
           </p>
         </div>
+
+        <ScammerCard
+          topicId={topicId}
+          scammerType={archIdx}
+          userName={name}
+          licenseNum={leadId ? leadId.slice(0, 4).toUpperCase() : "4208"}
+        />
 
         <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
           <div className="step">
@@ -1115,16 +1218,16 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
             <div>
               <b>লাইভ সেশনের জন্য তৈরি থাকো</b>
               <p>
-                {config.sessionDate}, {config.sessionTime} — বউ-জেতার গেম, AI রোডম্যাপ, বুটক্যাম্প
-                আমন্ত্রণ।
+                {config.sessionDate}, {config.sessionTime} — {topic.part1Title}, AI রোডম্যাপ,
+                বুটক্যাম্প আমন্ত্রণ।
               </p>
             </div>
           </div>
           <div className="step">
             <b className="n">৩</b>
             <div>
-              <b>বন্ধুকে পাঠাও</b>
-              <p>ও কোন ধরনের scammer, সেটা ও নিজেও জানে না। ৳৯৯ ধাপ শেষ হওয়ার আগেই পাঠিয়ে দাও।</p>
+              <b>বন্ধুকে চ্যালেঞ্জ দাও</b>
+              <p>ও কোন ধরনের scammer, সেটা ও নিজেও জানে না। তোমার লাইসেন্স কার্ডটা শেয়ার করে দাও!</p>
             </div>
           </div>
         </div>
@@ -1167,12 +1270,18 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
   const qNum = QNUM[screen];
   let metaLeft = "";
   if (qNum) metaLeft = `প্রশ্ন ${bn(qNum)} / ১০`;
+  else if (screen === "topic-types") metaLeft = "তোমার স্টাইল";
   else if (screen === "result") metaLeft = "তোমার টাইপ";
   else if (["echo", "agenda", "soft", "slider"].includes(screen)) metaLeft = "এক মুহূর্ত";
   else if (screen === "contact") metaLeft = "প্রায় শেষ";
   else if (screen === "seat") metaLeft = "আসল কথাটা";
   else if (screen === "payment") metaLeft = "পেমেন্ট";
   else if (screen === "thanks") metaLeft = "সম্পন্ন";
+
+  const visibleTopics =
+    categoryFilter === "all"
+      ? TOPICS
+      : TOPICS.filter((t) => t.category === categoryFilter);
 
   return (
     <>
@@ -1188,20 +1297,20 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
             <div className="landing-grid">
               <div>
                 <span className="pill">
-                  <span className="dot" /> একটা প্রশ্ন। সত্যি উত্তর দাও।
+                  <span className="dot" /> সৎ উত্তর দাও — আমরা কিন্তু আসলেই শেখাবো।
                 </span>
                 <h1>
-                  তুমি কোন ধরনের <span className="hl">scammer?</span>
+                  তুমি কোন <span className="hl">‘স্ক্যামিং’</span> শিখে জিততে চাও?
                 </h1>
                 <p className="sub">
-                  বউয়ের সাথে তর্কে সবাই একভাবে হারে না —{" "}
-                  <b>টাইপ অনুযায়ী হারার স্টাইল আলাদা।</b> তোমারটা কোনটা?
+                  নিচের ৮টা টপিকের যেকোনো একটা বেছে নাও —{" "}
+                  <b>তোমার চয়েস অনুযায়ী পুরো কুইজ আর জিতার কৌশল বদলে যাবে।</b>
                 </p>
               </div>
               <div className="hero-media">
                 <Image
                   src="/images/hero-wife-win.jpg"
-                  alt="বউয়ের সাথে তর্কে জেতার লাইভ সেশন"
+                  alt="ডার্ক-হিউমর স্ক্যামিং লাইভ সেশন"
                   width={1200}
                   height={800}
                   priority
@@ -1210,14 +1319,36 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
               </div>
             </div>
 
-            <div className="type-grid" role="group" aria-label="তুমি কোন ধরনের scammer?">
-              {TYPES.map((t, i) => (
-                <button key={t.name} className="type-card" onClick={() => handlePickType(i)}>
+            <div className="cat-tabs" role="tablist" aria-label="টপিক ক্যাটাগরি">
+              {TOPIC_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  role="tab"
+                  aria-selected={categoryFilter === c.id}
+                  className={`cat-tab${categoryFilter === c.id ? " active" : ""}`}
+                  onClick={() => setCategoryFilter(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="topic-grid" role="group" aria-label="টপিক বেছে নাও">
+              {visibleTopics.map((t) => (
+                <button
+                  key={t.id}
+                  className="topic-card"
+                  onClick={() => handlePickTopic(t.id)}
+                >
                   <TileIcon name={t.icon} tile={t.tile} />
-                  <span>
-                    <b>{t.name}</b>
-                    <small>{t.shortDesc}</small>
-                  </span>
+                  <div>
+                    <div className="topic-meta-row">
+                      <span className="topic-badge">{t.badge}</span>
+                      <span className="topic-pop">{t.popularity}</span>
+                    </div>
+                    <b>{t.title}</b>
+                    <small>{t.shortHook}</small>
+                  </div>
                 </button>
               ))}
             </div>
@@ -1258,7 +1389,7 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
               aria-valuemax={100}
               aria-valuenow={pct}
             >
-              <i style={{ width: `${pct}%` }} />
+              <i style={{ width: `${pct}%`, background: topic.accentHex }} />
             </div>
             <div className="qmeta">
               <span>{metaLeft}</span>
@@ -1307,6 +1438,13 @@ export function FunnelClient({ initialConfig, initialSeatStatus }: FunnelClientP
           showToast(FINAL_LEAVE_TOAST, 4200);
         }}
       />
+
+      {microRoast && (
+        <div className="micro-roast" role="status">
+          <b>রিঅ্যাকশন</b>
+          {microRoast}
+        </div>
+      )}
 
       {toastMsg && (
         <div className="toast" role="status">

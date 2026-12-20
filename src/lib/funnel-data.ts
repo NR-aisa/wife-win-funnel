@@ -180,6 +180,7 @@ export const QUESTIONS: QuestionDef[] = [
 
 export const PROGRESS: Record<ScreenId, number> = {
   landing: 0,
+  "topic-types": 5,
   result: 10,
   q0: 16,
   q1: 21,
@@ -306,4 +307,17 @@ export function normalizePhone(p: string): string {
 export function validBdPhone(p: string): boolean {
   const clean = normalizePhone(p);
   return /^\+?\d{10,15}$/.test(clean);
+}
+
+export function getMicroRoast(qid: keyof QuizAnswers, optIdx: number): string | null {
+  if (qid === "winner" && optIdx === 0) return "হারতে হারতে অভ্যাস হয়ে গেছে, তাই না?";
+  if (qid === "winner" && optIdx === 1) return "কনফিডেন্স ভালো! দেখি কতক্ষণ টেকে।";
+  if (qid === "coding" && optIdx === 0) return "একদম ফ্রেশ! শূন্য থেকে শুরু করা সবচেয়ে মজার।";
+  if (qid === "ai" && optIdx === 3) return "AI-কে ভয়? ও তো আর পাসের বাসার আন্টি না!";
+  if (qid === "ai" && optIdx === 0) return "প্রো ইউজার! এবার AI-কে দিয়ে ইনকাম করানোর পালা।";
+  if (qid === "laptop" && optIdx === 3) return "ফোনে রিলস দেখে দেখে ক্যারিয়ার হবে না — চলো দেখা যাক।";
+  if (qid === "hours" && optIdx === 0) return "১ ঘণ্টার কম? রিলস স্ক্রল করতে তো দিনে ৩ ঘণ্টা ঠিকই বের হয়!";
+  if (qid === "hours" && optIdx === 3) return "৫+ ঘণ্টা! এই ডেডিকেশন থাকলে ৬ মাসে গেম চেঞ্জ হবে।";
+  if (qid === "interest" && optIdx === 0) return "শুধু মজা খুঁজছো? আসল খেলাটা দেখলে মত বদলাবে!";
+  return null;
 }

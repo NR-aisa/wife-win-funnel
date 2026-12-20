@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
 
     const result = await upsertLead({
       id: body.id,
+      topicId: body.topicId,
       scammerType: body.scammerType,
       answers: body.answers,
       income: body.income,

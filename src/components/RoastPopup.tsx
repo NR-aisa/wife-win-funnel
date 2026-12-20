@@ -2,8 +2,9 @@
 
 import React, { useEffect, useRef } from "react";
 import { Icon } from "./Icon";
-import { bn, negativeList, QUESTIONS } from "@/lib/funnel-data";
-import type { QuizAnswers, SeatStatus } from "@/lib/types";
+import { bn, negativeList } from "@/lib/funnel-data";
+import { getTopic } from "@/lib/topics-data";
+import type { QuizAnswers, SeatStatus, TopicId } from "@/lib/types";
 
 export type PopupKind =
   | "early"
@@ -13,7 +14,8 @@ export type PopupKind =
   | "no-laptop"
   | "ai-fear"
   | "hours-low"
-  | "only-wife";
+  | "only-wife"
+  | "report-scam";
 
 export interface PopupCopy {
   id: string;
@@ -25,19 +27,33 @@ export interface PopupCopy {
   leave: string;
 }
 
-export const FINAL_LEAVE_TOAST = "ঠিক আছে যাও। বউকে বলো, আজও সে-ই জিতলো।";
+export const FINAL_LEAVE_TOAST = "ঠিক আছে যাও। আজও স্কোর অপরিবর্তিত থাকলো!";
 
 export function buildPopupCopy(
   kind: PopupKind,
   shownIds: string[],
   answers: QuizAnswers,
-  seatStatus: SeatStatus
+  seatStatus: SeatStatus,
+  topicId: TopicId = "wife"
 ): PopupCopy | null {
+  const topic = getTopic(topicId);
   const winnerIdx = answers.winner;
   const winnerScore =
     winnerIdx !== undefined && winnerIdx !== 3
-      ? QUESTIONS[0].options[winnerIdx]?.score ?? null
+      ? topic.q0Options[winnerIdx]?.score ?? null
       : null;
+
+  if (kind === "report-scam") {
+    return {
+      id: "report-scam",
+      icon: "shield",
+      tile: "t-y",
+      title: "বাহ! আমাদের স্ক্যাম ধরতে এসে নিজেই ৳" + bn(seatStatus.currentTierPrice) + "-এর ফানেলের ভেতর ঢুকে গেছেন!",
+      sub: "টপিক যা-ই হোক, সেশনের Part 1-এ ডার্ক-হিউমর গেম আর Part 2-এ আসল AI ও প্রোগ্রামিং রোডম্যাপ থাকবেই। আর ভালো না লাগলে ৭ দিনে ১০০% টাকা ফেরত — লিখিত গ্যারান্টি। এখন বলুন, রিপোর্ট করবেন নাকি সিট নেবেন?",
+      cont: `সিটটাই নিই (৳${bn(seatStatus.currentTierPrice)})`,
+      leave: "আসলেই বেরিয়ে যাই",
+    };
+  }
 
   if (kind === "early") {
     if (!shownIds.includes("exit-muri")) {
@@ -45,17 +61,17 @@ export function buildPopupCopy(
         id: "exit-muri",
         icon: "store",
         tile: "t-o",
-        title: "যাও তাইলে, গিয়ে মুড়ি বিক্রি করো।",
-        sub: "স্ক্যামার টাইপটা জানার আগেই পালাচ্ছো? একটা ট্যাপই তো — তারপর যা খুশি করো, মুড়ির দোকান তো থাকছেই।",
+        title: topic.exitEarlyTitle,
+        sub: topic.exitEarlySub,
         cont: "না, স্ক্যামার হয়েই থাকবো",
-        leave: "মুড়িই ভালো — বেরিয়ে যাই",
+        leave: topic.exitEarlyLeave,
       };
     }
     return {
       id: "exit-early-alt",
       icon: "flame",
       tile: "t-p",
-      title: "এত তাড়াতাড়ি হার মানলে বউয়ের সাথে জিতবে কেমনে?",
+      title: "এত তাড়াতাড়ি হার মানলে জিতবে কেমনে?",
       sub: "গল্পটা তো শুরুই হয়নি। একটা প্রশ্নের উত্তর দাও, তারপর সিদ্ধান্ত নাও।",
       cont: "ঠিক আছে, থাকছি",
       leave: "না, বেরিয়ে যাই",
@@ -68,7 +84,7 @@ export function buildPopupCopy(
         id: "exit-mid-score",
         icon: "trophy",
         tile: "t-p",
-        title: `বউ ${bn(winnerScore[0])}–${bn(winnerScore[1])} তে এগিয়ে, আর তুমি মাঠ ছেড়ে পালাচ্ছো?`,
+        title: `${topic.meterLeftLabel} ${bn(winnerScore[0])}–${bn(winnerScore[1])} তে এগিয়ে, আর তুমি মাঠ ছেড়ে পালাচ্ছো?`,
         sub: "স্কোর বদলানোর গল্পটা অর্ধেক শুনে যাচ্ছো। বাকিটা শুনতে আর কয়েকটা ট্যাপই লাগবে।",
         cont: "না, মাঠে থাকছি",
         leave: "পালাচ্ছি — বেরিয়ে যাই",
@@ -118,7 +134,7 @@ export function buildPopupCopy(
       id: "no-laptop",
       icon: "laptop",
       tile: "t-o",
-      title: "ল্যাপটপ নাই? বউয়ের ফোন দিয়ে স্ক্যাম শিখবে নাকি?",
+      title: "ল্যাপটপ নাই? ফোন দিয়ে স্ক্যাম শিখবে নাকি?",
       sub: "মজা বাদ — ফোন দিয়েই লাইভ সেশনে আসা যাবে। বুটক্যাম্পে গেলে তখন ল্যাপটপ লাগবে, এখন না। এটা কোনো dead end না।",
       cont: "ফোন দিয়েই আসবো",
       leave: "না, বেরিয়ে যাই",
@@ -130,7 +146,7 @@ export function buildPopupCopy(
       id: "ai-fear",
       icon: "robot",
       tile: "t-p",
-      title: "AI কে ভয় পাও? AI তো তোমার বউ না, ওকে জেতা যায়।",
+      title: "AI কে ভয় পাও? AI তো পাসের বাসার আন্টি না, ওকে জেতা যায়।",
       sub: "সেশনে সরাসরি এই ভয়টারই জবাব থাকবে — কোন কাজ AI নেবে, কোনটা তোমারই থাকবে।",
       cont: "জবাবটা শুনতে চাই",
       leave: "না, বেরিয়ে যাই",
@@ -154,7 +170,7 @@ export function buildPopupCopy(
       id: "only-wife-game",
       icon: "wallet",
       tile: "t-p",
-      title: "শুধু বউ জিতলেই হবে? পকেট খালি থাকলে বউ এমনিতেই জিতে যাবে।",
+      title: "শুধু মজা করলেই হবে? পকেট খালি থাকলে কেউ দাম দেবে না।",
       sub: `গেমটা থাকছেই, কিন্তু সেশনের আসল অংশটা ইনকামের খেলা। দুটোই শুনে যাও — দাম একই ৳${bn(seatStatus.currentTierPrice)}, ভালো না লাগলে ফেরত।`,
       cont: "দুটোই শুনবো",
       leave: "না, বেরিয়ে যাই",

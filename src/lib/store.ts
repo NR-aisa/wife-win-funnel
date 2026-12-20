@@ -13,6 +13,7 @@ import type {
   ScreenId,
   SeatStatus,
   SiteConfig,
+  TopicId,
 } from "./types";
 
 const DEFAULT_CONFIG: SiteConfig = {
@@ -248,6 +249,7 @@ async function saveLeadRecord(lead: Lead): Promise<Lead> {
 
 export interface UpsertLeadInput {
   id?: string;
+  topicId?: TopicId;
   scammerType?: number | null;
   answers?: QuizAnswers;
   income?: number;
@@ -293,6 +295,7 @@ export async function upsertLead(input: UpsertLeadInput): Promise<{
 
   const lead: Lead = {
     id: existing?.id ?? crypto.randomUUID(),
+    topicId: input.topicId ?? existing?.topicId ?? "wife",
     scammerType: input.scammerType !== undefined ? input.scammerType : existing?.scammerType ?? null,
     answers: mergedAnswers,
     income: input.income !== undefined ? input.income : existing?.income ?? 60000,

@@ -1,5 +1,18 @@
+export type TopicId =
+  | "wife"
+  | "husband"
+  | "course"
+  | "aunty"
+  | "boss"
+  | "unemployed"
+  | "client"
+  | "marriage";
+
+export type TopicCategory = "all" | "family" | "career" | "money";
+
 export type ScreenId =
   | "landing"
+  | "topic-types"
   | "result"
   | "q0"
   | "q1"
@@ -37,6 +50,7 @@ export interface QuizAnswers {
 
 export interface Lead {
   id: string;
+  topicId: TopicId;
   scammerType: number | null;
   answers: QuizAnswers;
   income: number;

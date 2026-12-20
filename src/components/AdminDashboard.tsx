@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { bn, TYPES } from "@/lib/funnel-data";
+import { bn } from "@/lib/funnel-data";
+import { getTopic, TOPICS } from "@/lib/topics-data";
 import type { Lead, PaymentStatus, SeatStatus, SiteConfig } from "@/lib/types";
 
 interface AnalyticsSummary {
@@ -24,6 +25,7 @@ export function AdminDashboard() {
 
   const [scoreFilter, setScoreFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [topicFilter, setTopicFilter] = useState<string>("all");
   const [toast, setToast] = useState<string | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -164,6 +166,7 @@ export function AdminDashboard() {
   const filteredLeads = leads.filter((l) => {
     if (scoreFilter !== "all" && l.leadScore !== scoreFilter) return false;
     if (statusFilter !== "all" && l.paymentStatus !== statusFilter) return false;
+    if (topicFilter !== "all" && (l.topicId || "wife") !== topicFilter) return false;
     return true;
   });
 
@@ -279,6 +282,21 @@ export function AdminDashboard() {
                 <option value="none">Not Paid Yet</option>
               </select>
             </div>
+            <div className="field" style={{ marginTop: 0, minWidth: 220 }}>
+              <label htmlFor="f-topic">টপিক</label>
+              <select
+                id="f-topic"
+                value={topicFilter}
+                onChange={(e) => setTopicFilter(e.target.value)}
+              >
+                <option value="all">সব টপিক (৮)</option>
+                {TOPICS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {filteredLeads.length === 0 ? (
@@ -329,8 +347,13 @@ export function AdminDashboard() {
                           </div>
                         </td>
                         <td style={{ padding: "10px 8px" }}>
+                          <div style={{ fontSize: 12, color: "var(--yellow)", fontWeight: 700 }}>
+                            {getTopic(l.topicId).title}
+                          </div>
                           <div>
-                            {l.scammerType !== null ? TYPES[l.scammerType]?.name : "—"}
+                            {l.scammerType !== null
+                              ? getTopic(l.topicId).archetypes[l.scammerType]?.name ?? "—"
+                              : "—"}
                           </div>
                           <div className="note">স্ক্রিন: {l.currentScreen}</div>
                         </td>
@@ -521,6 +544,39 @@ export function AdminDashboard() {
                 <span>{ev}</span>
               </div>
             ))}
+          </div>
+
+          <h3 style={{ marginTop: 24 }}>টপিক অনুযায়ী পারফরম্যান্স</h3>
+          <div style={{ overflowX: "auto", marginBottom: 24 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+              <thead>
+                <tr style={{ borderBottom: "1px solid var(--line)", textAlign: "left" }}>
+                  <th style={{ padding: "8px" }}>টপিক</th>
+                  <th style={{ padding: "8px" }}>মোট লিড</th>
+                  <th style={{ padding: "8px" }}>Hot Leads</th>
+                  <th style={{ padding: "8px" }}>Verified / Pending</th>
+                </tr>
+              </thead>
+              <tbody>
+                {TOPICS.map((t) => {
+                  const tLeads = leads.filter((l) => (l.topicId || "wife") === t.id);
+                  const tHot = tLeads.filter((l) => l.leadScore === "Hot lead").length;
+                  const tPaid = tLeads.filter(
+                    (l) => l.paymentStatus === "verified" || l.paymentStatus === "pending_verification"
+                  ).length;
+                  return (
+                    <tr key={t.id} style={{ borderBottom: "1px solid var(--line)" }}>
+                      <td style={{ padding: "8px" }}>
+                        <b>{t.title}</b>
+                      </td>
+                      <td style={{ padding: "8px" }}>{tLeads.length}</td>
+                      <td style={{ padding: "8px" }}>{tHot}</td>
+                      <td style={{ padding: "8px" }}>{tPaid}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <h3>রোস্ট পপআপ কার্যকারিতা</h3>
